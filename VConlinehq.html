@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Map prototype</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0e2a33;--panel:#143842;--ink:#f2ece0;--muted:#9bb5b8;--line:#2a5560;--accent:#ff5e7e}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font-family:"Bricolage Grotesque",system-ui,sans-serif;padding-top:env(safe-area-inset-top,0px)}
+header{padding:12px 14px 8px}
+h1{margin:0;font-size:1.25rem;font-weight:800}
+.count{color:var(--muted);font-size:.85rem;margin-top:2px}
+.bar{height:6px;background:var(--line);border-radius:3px;margin-top:8px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
+.chips{display:flex;gap:8px;padding:6px 14px 10px;overflow-x:auto}
+.chip{flex:none;border:1.5px solid var(--line);background:transparent;color:var(--ink);font:inherit;font-size:.85rem;padding:7px 12px;border-radius:999px;cursor:pointer}
+.chip[aria-pressed="true"]{background:var(--c);border-color:var(--c);color:#0e2a33;font-weight:600}
+#map{flex:1;min-height:0;background:#0b2128}
+.leaflet-popup-content-wrapper{background:var(--panel);color:var(--ink);border-radius:10px}
+.leaflet-popup-tip{background:var(--panel)}
+.pop b{display:block;font-size:1rem}
+.pop span{color:var(--muted);font-size:.8rem}
+.pop button{margin-top:8px;width:100%;font:inherit;font-weight:600;padding:9px;border:0;border-radius:8px;background:var(--accent);color:#fff;cursor:pointer}
+.chip:focus-visible,.pop button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Interactive map</h1>
+  <div class="count" id="count"></div>
+  <div class="bar"><i id="fill"></i></div>
+</header>
+<div class="chips" id="chips"></div>
+<div id="map"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+// Replace the placeholder art and the sample markers below with real data later.
+var W = 1400, H = 1000;
+var CATS = {
+  collectible: { label: "Collectibles", color: "#3cc7c0" },
+  mission:     { label: "Missions",     color: "#ff5e7e" },
+  store:       { label: "Stores",       color: "#f5c04a" },
+  secret:      { label: "Secrets",      color: "#b79cff" }
+};
+
+// Placeholder map art (inline SVG), so nothing is copied from the game.
+var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '">' +
+  '<rect width="100%" height="100%" fill="#0b2128"/>' +
+  '<path d="M300 200 Q600 80 900 200 T1200 420 Q1250 700 1000 850 Q700 960 450 840 Q200 700 300 200Z" fill="#1d4a52" stroke="#3cc7c0" stroke-width="4"/>' +
+  '<path d="M520 330 Q700 260 880 340 Q960 520 820 640 Q640 700 540 560Z" fill="#245c63"/>' +
+  '</svg>';
+var art = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+
+var map = L.map("map", { crs: L.CRS.Simple, minZoom: -1.5, maxZoom: 2, zoomSnap: 0.25, attributionControl: false });
+var bounds = [[0, 0], [H, W]];
+L.imageOverlay(art, bounds).addTo(map);
+map.fitBounds(bounds);
+
+// Sample markers: [category, name, note, y, x]
+var DATA = [
+  ["collectible","Sample collectible 1","Replace with a real item.",700,520],
+  ["collectible","Sample collectible 2","Replace with a real item.",560,760],
+  ["collectible","Sample collectible 3","Replace with a real item.",420,980],
+  ["mission","Sample mission","Replace with a real mission.",640,640],
+  ["mission","Sample mission 2","Replace with a real mission.",380,700],
+  ["store","Sample store","Replace with a real store.",300,860],
+  ["store","Sample store 2","Replace with a real store.",780,900],
+  ["secret","Sample secret","Replace with a real secret.",500,420]
+].map(function (d, i) { return { id: "m" + i, cat: d[0], name: d[1], note: d[2], y: d[3], x: d[4] }; });
+
+var found = {};
+try { found = JSON.parse(localStorage.getItem("found") || "{}"); } catch (e) {}
+function save() { try { localStorage.setItem("found", JSON.stringify(found)); } catch (e) {} }
+
+var active = {}; Object.keys(CATS).forEach(function (k) { active[k] = true; });
+var layer = L.layerGroup().addTo(map);
+
+function popup(m) {
+  var div = document.createElement("div"); div.className = "pop";
+  div.innerHTML = "<b></b><span></span>";
+  div.querySelector("b").textContent = m.name;
+  div.querySelector("span").textContent = CATS[m.cat].label + " · " + m.note;
+  var btn = document.createElement("button");
+  btn.textContent = found[m.id] ? "Mark as not found" : "Mark as found";
+  btn.onclick = function () { found[m.id] = !found[m.id]; save(); map.closePopup(); draw(); };
+  div.appendChild(btn);
+  return div;
+}
+
+function draw() {
+  layer.clearLayers();
+  var shown = 0, done = 0;
+  DATA.forEach(function (m) {
+    if (!active[m.cat]) return;
+    shown++; if (found[m.id]) done++;
+    var c = CATS[m.cat].color;
+    L.circleMarker([m.y, m.x], {
+      radius: 11, color: "#fff", weight: found[m.id] ? 1 : 2,
+      fillColor: c, fillOpacity: found[m.id] ? 0.25 : 0.95
+    }).bindPopup(function () { return popup(m); }).addTo(layer);
+  });
+  document.getElementById("count").textContent = done + " of " + shown + " found";
+  document.getElementById("fill").style.width = (shown ? done / shown * 100 : 0) + "%";
+}
+
+var chips = document.getElementById("chips");
+Object.keys(CATS).forEach(function (k) {
+  var b = document.createElement("button");
+  b.className = "chip"; b.textContent = CATS[k].label;
+  b.style.setProperty("--c", CATS[k].color);
+  b.setAttribute("aria-pressed", "true");
+  b.onclick = function () {
+    active[k] = !active[k];
+    b.setAttribute("aria-pressed", String(active[k]));
+    draw();
+  };
+  chips.appendChild(b);
+});
+draw();
+</script>
+</body>
+</html>
